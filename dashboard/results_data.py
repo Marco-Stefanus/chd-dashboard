@@ -13,9 +13,9 @@ FEATURES = [
 MODELS = ["XGBoost", "EBM", "TabNet"]
 
 MODEL_COLORS = {
-    "XGBoost": "#0B7A8A",   # teal
-    "EBM": "#E8A33D",       # amber
-    "TabNet": "#6C63D9",    # violet
+    "XGBoost": "#1f77b4",   # biru
+    "EBM": "#2ca02c",       # hijau
+    "TabNet": "#d62728",    # merah
 }
 
 # Threshold final (FIXED_*_THRESHOLD di notebook), dipilih dengan memaksimalkan F2 pada validation set

@@ -295,34 +295,22 @@ def model_card(m: str, badge: str | None) -> None:
 # ------------------------------------------------------------------ halaman
 EVAL_METRICS = [("Accuracy", "accuracy"), ("Precision", "precision"), ("Recall", "recall"),
                 ("F1-Score", "f1"), ("F2-Score", "f2"), ("ROC-AUC", "roc_auc")]
-BAR_COLOR, RECALL_COLOR = "#4C78A8", "#FFD700"  # sama dengan notebook
-PATTERNS = {"XGBoost": "", "EBM": "/", "TabNet": "x"}
+RECALL_BG = "#FFD700"  # latar penanda Recall (kriteria utama)
 
 
 def metrics_grouped_figure() -> go.Figure:
-    """Grouped bar enam metrik: pola arsir = model, warna emas = Recall."""
+    """Grouped bar enam metrik: warna = model, latar kuning = Recall."""
     names = [n for n, _ in EVAL_METRICS]
-    colors = [RECALL_COLOR if n == "Recall" else BAR_COLOR for n in names]
     fig = go.Figure()
     for m in MODELS:
         vals = [TEST_RESULTS[m][k] for _, k in EVAL_METRICS]
-        fig.add_bar(x=names, y=vals, showlegend=False, name=m,
-                    marker=dict(color=colors, line=dict(color="black", width=0.6),
-                                pattern=dict(shape=PATTERNS[m], fillmode="overlay", fgcolor="black", size=7)),
+        fig.add_bar(x=names, y=vals, name=f"{m} (threshold {THRESHOLDS[m]:.2f})", marker_color=MODEL_COLORS[m],
                     text=[f"{v:.3f}" for v in vals], textposition="outside", textfont=dict(size=10),
                     cliponaxis=False, hovertemplate=f"{m}<br>%{{x}}: %{{y:.4f}}<extra></extra>")
-    # legenda dibuat terpisah agar tidak ikut memakai warna emas
-    legend = [(f"{m} (threshold {THRESHOLDS[m]:.2f})", BAR_COLOR, PATTERNS[m]) for m in MODELS]
-    legend.append(("Recall (kriteria utama)", RECALL_COLOR, ""))
-    for label, color, shape in legend:
-        fig.add_bar(x=[None], y=[None], name=label,
-                    marker=dict(color=color, line=dict(color="black", width=0.6),
-                                pattern=dict(shape=shape, fillmode="overlay", fgcolor="black", size=7)))
+    i = names.index("Recall")
+    fig.add_vrect(x0=i - 0.5, x1=i + 0.5, fillcolor=RECALL_BG, opacity=0.18, line_width=0, layer="below")
     fig.add_annotation(x="Recall", y=1.07, text="<i>Kriteria utama</i>", showarrow=False,
                        font=dict(size=11, color="#7a5c00"))
-    # offsetgroup per model supaya trace legenda tidak menggeser batang
-    for i, trace in enumerate(fig.data):
-        trace.offsetgroup = MODELS[i % len(MODELS)] if i < len(MODELS) else MODELS[0]
     fig.update_layout(barmode="group", bargap=0.22, height=470,
                       yaxis=dict(range=[0, 1.13], title="Nilai metrik (data uji)"),
                       legend=dict(orientation="h", y=-0.1, x=0.5, xanchor="center"))
@@ -333,10 +321,10 @@ def metrics_model_figure(m: str) -> go.Figure:
     """Bar horizontal enam metrik untuk satu model."""
     names = [n for n, _ in EVAL_METRICS][::-1]
     vals = [TEST_RESULTS[m][k] for _, k in EVAL_METRICS][::-1]
-    fig = go.Figure(go.Bar(
-        x=vals, y=names, orientation="h", text=[f"{v:.4f}" for v in vals], textposition="outside",
-        cliponaxis=False, marker=dict(color=[RECALL_COLOR if n == "Recall" else BAR_COLOR for n in names],
-                                      line=dict(color="black", width=0.7))))
+    fig = go.Figure(go.Bar(x=vals, y=names, orientation="h", text=[f"{v:.4f}" for v in vals],
+                           textposition="outside", cliponaxis=False, marker_color=MODEL_COLORS[m]))
+    i = names.index("Recall")
+    fig.add_hrect(y0=i - 0.5, y1=i + 0.5, fillcolor=RECALL_BG, opacity=0.18, line_width=0, layer="below")
     fig.update_layout(title=f"{m}: evaluasi enam metrik (threshold {THRESHOLDS[m]:.2f})", height=360,
                       xaxis=dict(range=[0, 1.15], title="Nilai metrik (data uji)"))
     return fig
@@ -419,7 +407,7 @@ def page_compare() -> None:
             "Recall adalah metrik utama: dalam skrining CHD, pasien yang terlewat lebih berbahaya daripada alarm palsu.")
     with card():
         show_plot(metrics_grouped_figure())
-    st.caption("Batang emas = Recall (kriteria utama). Pola arsir membedakan model.")
+    st.caption("Warna membedakan model. Latar kuning menandai Recall (kriteria utama).")
 
     e, x, t = TEST_RESULTS["EBM"], TEST_RESULTS["XGBoost"], TEST_RESULTS["TabNet"]
     callout(f"<b>Berdasarkan recall:</b> EBM dan TabNet sama-sama {pct(e['recall'])} ({e['fn']} pasien CHD terlewat), "
@@ -578,7 +566,7 @@ def page_detail() -> None:
 def importance_chart(items, title, color, highlight_interactions=False) -> go.Figure:
     names = [n for n, _ in items][::-1]
     vals = [v for _, v in items][::-1]
-    colors = [("#F2C46D" if "&" in n else color) if highlight_interactions else color for n in names]
+    colors = [("#A8D8A8" if "&" in n else color) if highlight_interactions else color for n in names]
     fig = go.Figure(go.Bar(x=vals, y=names, orientation="h", marker_color=colors,
                            text=[f"{v:.4f}" for v in vals], textposition="outside", cliponaxis=False))
     fig.update_layout(title=title, height=max(380, 26 * len(items) + 90), xaxis=dict(range=[0, max(vals) * 1.2]))
@@ -621,8 +609,8 @@ def page_xai() -> None:
                 show_plot(importance_chart(EBM_IMPORTANCE, "Global term importance, EBM",
                                            MODEL_COLORS["EBM"], highlight_interactions=True))
         with c2:
-            callout("Batang <b>kuning muda</b> menandai <b>interaksi dua fitur</b> yang ditemukan EBM; "
-                    "batang <b>oranye</b> adalah efek satu fitur. Skala nilai ini khusus EBM dan tidak "
+            callout("Batang <b>hijau muda</b> menandai <b>interaksi dua fitur</b> yang ditemukan EBM; "
+                    "batang <b>hijau</b> adalah efek satu fitur. Skala nilai ini khusus EBM dan tidak "
                     "sebanding langsung dengan nilai SHAP model lain.")
         with st.expander("Gambar asli dari notebook"):
             show_image("ebm_importance.png")
