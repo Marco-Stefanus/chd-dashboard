@@ -18,9 +18,11 @@ from results_data import (
 )
 
 ASSETS = Path(__file__).parent / "assets"
+# True jika dijalankan lewat app_user.py (versi khusus pengguna)
+USER_MODE = globals().get("USER_MODE", False)
 
 st.set_page_config(
-    page_title="CHD Risk · XGBoost, EBM, TabNet",
+    page_title="Cek Risiko Jantung" if USER_MODE else "CHD Risk · XGBoost, EBM, TabNet",
     page_icon="🫀",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -291,6 +293,55 @@ def model_card(m: str, badge: str | None) -> None:
 
 
 # ------------------------------------------------------------------ halaman
+EVAL_METRICS = [("Accuracy", "accuracy"), ("Precision", "precision"), ("Recall", "recall"),
+                ("F1-Score", "f1"), ("F2-Score", "f2"), ("ROC-AUC", "roc_auc")]
+BAR_COLOR, RECALL_COLOR = "#4C78A8", "#FFD700"  # sama dengan notebook
+PATTERNS = {"XGBoost": "", "EBM": "/", "TabNet": "x"}
+
+
+def metrics_grouped_figure() -> go.Figure:
+    """Grouped bar enam metrik: pola arsir = model, warna emas = Recall."""
+    names = [n for n, _ in EVAL_METRICS]
+    colors = [RECALL_COLOR if n == "Recall" else BAR_COLOR for n in names]
+    fig = go.Figure()
+    for m in MODELS:
+        vals = [TEST_RESULTS[m][k] for _, k in EVAL_METRICS]
+        fig.add_bar(x=names, y=vals, showlegend=False, name=m,
+                    marker=dict(color=colors, line=dict(color="black", width=0.6),
+                                pattern=dict(shape=PATTERNS[m], fillmode="overlay", fgcolor="black", size=7)),
+                    text=[f"{v:.3f}" for v in vals], textposition="outside", textfont=dict(size=10),
+                    cliponaxis=False, hovertemplate=f"{m}<br>%{{x}}: %{{y:.4f}}<extra></extra>")
+    # legenda dibuat terpisah agar tidak ikut memakai warna emas
+    legend = [(f"{m} (threshold {THRESHOLDS[m]:.2f})", BAR_COLOR, PATTERNS[m]) for m in MODELS]
+    legend.append(("Recall (kriteria utama)", RECALL_COLOR, ""))
+    for label, color, shape in legend:
+        fig.add_bar(x=[None], y=[None], name=label,
+                    marker=dict(color=color, line=dict(color="black", width=0.6),
+                                pattern=dict(shape=shape, fillmode="overlay", fgcolor="black", size=7)))
+    fig.add_annotation(x="Recall", y=1.07, text="<i>Kriteria utama</i>", showarrow=False,
+                       font=dict(size=11, color="#7a5c00"))
+    # offsetgroup per model supaya trace legenda tidak menggeser batang
+    for i, trace in enumerate(fig.data):
+        trace.offsetgroup = MODELS[i % len(MODELS)] if i < len(MODELS) else MODELS[0]
+    fig.update_layout(barmode="group", bargap=0.22, height=470,
+                      yaxis=dict(range=[0, 1.13], title="Nilai metrik (data uji)"),
+                      legend=dict(orientation="h", y=-0.1, x=0.5, xanchor="center"))
+    return fig
+
+
+def metrics_model_figure(m: str) -> go.Figure:
+    """Bar horizontal enam metrik untuk satu model."""
+    names = [n for n, _ in EVAL_METRICS][::-1]
+    vals = [TEST_RESULTS[m][k] for _, k in EVAL_METRICS][::-1]
+    fig = go.Figure(go.Bar(
+        x=vals, y=names, orientation="h", text=[f"{v:.4f}" for v in vals], textposition="outside",
+        cliponaxis=False, marker=dict(color=[RECALL_COLOR if n == "Recall" else BAR_COLOR for n in names],
+                                      line=dict(color="black", width=0.7))))
+    fig.update_layout(title=f"{m}: evaluasi enam metrik (threshold {THRESHOLDS[m]:.2f})", height=360,
+                      xaxis=dict(range=[0, 1.15], title="Nilai metrik (data uji)"))
+    return fig
+
+
 def page_summary() -> None:
     hero("Prediksi Risiko Penyakit Jantung Koroner",
          "Tiga model machine learning dibandingkan untuk menandai pasien yang berisiko CHD dalam 10 tahun. "
@@ -366,17 +417,9 @@ def page_compare() -> None:
 
     section("Metrik pada test set",
             "Recall adalah metrik utama: dalam skrining CHD, pasien yang terlewat lebih berbahaya daripada alarm palsu.")
-    metrics = ["Recall", "F2", "Precision", "ROC-AUC", "Accuracy", "F1"]
-    df = results_table()
-    fig = go.Figure()
-    for m in MODELS:
-        row = df[df.Model == m].iloc[0]
-        fig.add_bar(name=m, x=metrics, y=[row[k] for k in metrics], marker_color=MODEL_COLORS[m],
-                    text=[f"{row[k]:.3f}" for k in metrics], textposition="outside")
-    fig.update_layout(barmode="group", bargap=0.25, yaxis=dict(range=[0, 1.1], title="Nilai"),
-                      legend=dict(orientation="h", y=1.14), height=420)
     with card():
-        show_plot(fig)
+        show_plot(metrics_grouped_figure())
+    st.caption("Batang emas = Recall (kriteria utama). Pola arsir membedakan model.")
 
     e, x, t = TEST_RESULTS["EBM"], TEST_RESULTS["XGBoost"], TEST_RESULTS["TabNet"]
     callout(f"<b>Berdasarkan recall:</b> EBM dan TabNet sama-sama {pct(e['recall'])} ({e['fn']} pasien CHD terlewat), "
@@ -411,6 +454,20 @@ def page_compare() -> None:
         st.dataframe(vt.style.format({"Threshold": "{:.2f}", "Recall": "{:.4f}", "F2": "{:.4f}",
                                       "Precision": "{:.4f}", "F1": "{:.4f}", "Accuracy": "{:.4f}"}),
                      hide_index=True, width="stretch")
+
+    section("Pengaruh threshold optimization terhadap Recall",
+            "Recall saat threshold diturunkan dari 0,50 (default) ke 0,20. Threshold optimal dipilih pada "
+            "validation set, bukan pada test set.")
+    panel_tab, overlay_tab = st.tabs(["Per model (berdampingan)", "Gabungan tiga model"])
+    with panel_tab:
+        with card():
+            show_image("recall_threshold_panel.png")
+    with overlay_tab:
+        with card():
+            show_image("recall_threshold_overlay.png")
+    callout("Dari threshold 0,50 ke threshold optimal, Recall naik: <b>XGBoost 0,7688 → 0,9382</b>, "
+            "<b>EBM 0,6962 → 0,9543</b>, <b>TabNet 0,6398 → 0,9543</b>. Konsekuensinya, alarm palsu "
+            "bertambah dan precision turun.", "info", "📈")
 
     section("Confusion matrix (test set)")
     cols = st.columns(3, gap="medium")
@@ -511,6 +568,11 @@ def page_detail() -> None:
                         }).style.format({"Nilai": "{:.4f}"}),
                         hide_index=True, width="stretch")
                     st.caption(f"TN {r['tn']} · FP {r['fp']} · FN {r['fn']} · TP {r['tp']}")
+            with card():
+                show_plot(metrics_model_figure(m))
+            with card():
+                st.markdown("**Pengaruh threshold terhadap Recall**")
+                show_image(f"recall_threshold_{m}.png")
 
 
 def importance_chart(items, title, color, highlight_interactions=False) -> go.Figure:
@@ -735,8 +797,8 @@ def page_predict() -> None:
                             show_plot(contribution_figure(ex.head(10), m))
                         except Exception as e:  # noqa: BLE001
                             st.caption(f"Penjelasan {m} tidak tersedia: {type(e).__name__}")
-                st.caption("Merah = mendorong ke arah CHD, hijau = menjauhkan dari CHD (log-odds). "
-                           "TabNet dibahas di halaman Interpretabilitas.")
+                st.caption("Merah = mendorong ke arah CHD, hijau = menjauhkan dari CHD (log-odds)."
+                           + ("" if USER_MODE else " TabNet dibahas di halaman Interpretabilitas."))
             with st.expander("Detail angka"):
                 st.dataframe(
                     result.assign(Probabilitas=(result["Probabilitas"] * 100).round(2),
@@ -767,25 +829,26 @@ def page_predict() -> None:
             with card():
                 render_result(result, label, votes, n, "Angka dari output notebook.")
 
-        with st.expander("Verifikasi vs notebook (cek apakah model sama dengan notebook)"):
-            if loaded:
-                chk = predictor.verify_against_notebook(loaded)
-                if len(chk):
-                    st.dataframe(chk, hide_index=True, width="stretch")
-                    if chk["Cocok"].all():
-                        st.success("Semua cocok dengan output notebook.")
-                    else:
-                        st.error("Ada selisih: file model/scaler/versi library tidak sama dengan notebook.")
-                st.json(predictor.env_info(loaded))
-            else:
-                st.caption("Model belum termuat.")
-
-        with st.expander("Status model"):
-            for m in MODELS:
-                if m in loaded:
-                    st.markdown(f"✅ **{m}** termuat")
+        if not USER_MODE:  # hanya untuk pengembang
+            with st.expander("Verifikasi vs notebook (cek apakah model sama dengan notebook)"):
+                if loaded:
+                    chk = predictor.verify_against_notebook(loaded)
+                    if len(chk):
+                        st.dataframe(chk, hide_index=True, width="stretch")
+                        if chk["Cocok"].all():
+                            st.success("Semua cocok dengan output notebook.")
+                        else:
+                            st.error("Ada selisih: file model/scaler/versi library tidak sama dengan notebook.")
+                    st.json(predictor.env_info(loaded))
                 else:
-                    st.markdown(f"⚪ **{m}** belum termuat: `{errors.get(m, 'tidak ada informasi')}`")
+                    st.caption("Model belum termuat.")
+
+            with st.expander("Status model"):
+                for m in MODELS:
+                    if m in loaded:
+                        st.markdown(f"✅ **{m}** termuat")
+                    else:
+                        st.markdown(f"⚪ **{m}** belum termuat: `{errors.get(m, 'tidak ada informasi')}`")
 
     callout("Alat ini adalah prototipe penelitian untuk tujuan akademik. Bukan alat diagnosis dan tidak "
             "menggantikan penilaian tenaga medis.", "warn", "⚕️")
@@ -992,10 +1055,13 @@ PAGES = {
     "📋  Metodologi": page_method,
 }
 
+if USER_MODE:
+    PAGES = {k: v for k, v in PAGES.items() if v in (page_predict, page_watch)}
+
 with st.sidebar:
     st.markdown(
         f'<div class="brand"><div class="brand-logo">{LOGO}</div><div><div class="brand-name">CHD Risk</div>'
-        f'<div class="brand-sub">XGBoost · EBM · TabNet</div></div></div>',
+        f'<div class="brand-sub">{"Cek risiko jantung" if USER_MODE else "XGBoost · EBM · TabNet"}</div></div></div>',
         unsafe_allow_html=True,
     )
     st.markdown("<div style='height:.6rem'></div>", unsafe_allow_html=True)
